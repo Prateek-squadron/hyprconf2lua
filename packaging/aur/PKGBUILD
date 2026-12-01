@@ -1,6 +1,6 @@
 # Maintainer: Prateek <https://github.com/Prateek-squadron>
 pkgname=hyprconf2lua
-pkgver=1.9.0
+pkgver=1.9.1
 pkgrel=1
 pkgdesc='Convert Hyprland hyprlang (.conf) configurations to Lua (.lua) format (v0.55+)'
 arch=('any')
@@ -12,7 +12,7 @@ checkdepends=('python-pytest')
 provides=('python-hyprconf2lua')
 conflicts=('python-hyprconf2lua')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
-sha256sums=('3bf5899fe3131332bfac2733751040543cabd40514dadce5ab6149eb297e7e30')
+sha256sums=('a6860d40e4d00fc9344b9a32b8a264ffda446c38d1819d0b5bcde1d16ef1be44')
 
 build() {
   cd "$pkgname-$pkgver"

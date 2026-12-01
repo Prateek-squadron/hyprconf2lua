@@ -1,6 +1,6 @@
 pkgbase = hyprconf2lua
 	pkgdesc = Convert Hyprland hyprlang (.conf) configurations to Lua (.lua) format (v0.55+)
-	pkgver = 1.9.0
+	pkgver = 1.9.1
 	pkgrel = 1
 	url = https://github.com/Prateek-squadron/hyprconf2lua
 	arch = any
@@ -13,7 +13,7 @@ pkgbase = hyprconf2lua
 	depends = python
 	provides = python-hyprconf2lua
 	conflicts = python-hyprconf2lua
-	source = hyprconf2lua-1.9.0.tar.gz::https://github.com/Prateek-squadron/hyprconf2lua/archive/v1.9.0.tar.gz
-	sha256sums = 3bf5899fe3131332bfac2733751040543cabd40514dadce5ab6149eb297e7e30
+	source = hyprconf2lua-1.9.1.tar.gz::https://github.com/Prateek-squadron/hyprconf2lua/archive/v1.9.1.tar.gz
+	sha256sums = a6860d40e4d00fc9344b9a32b8a264ffda446c38d1819d0b5bcde1d16ef1be44
 
 pkgname = hyprconf2lua
