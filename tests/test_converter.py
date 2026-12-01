@@ -379,13 +379,28 @@ def test_windowrule_block_opacity_variable():
 windowrule {
   name = terminal-opacity
   match:tag = terminal*
+  opacity = "$active"
+}
+'''
+    result = convert(src)
+    assert result.success
+    assert "hl.window_rule" in result.lua
+    assert "opacity = active," in result.lua
+    assert result.report["flagged"] == 0
+
+
+def test_windowrule_block_opacity_variable_with_literal():
+    src = '''$active = 0.9
+windowrule {
+  name = terminal-opacity
+  match:tag = terminal*
   opacity = "$active 0.7"
 }
 '''
     result = convert(src)
     assert result.success
     assert "hl.window_rule" in result.lua
-    assert 'opacity = "0.9 0.7"' in result.lua
+    assert 'opacity = active .. " 0.7",' in result.lua
     assert result.report["flagged"] == 0
 
 
