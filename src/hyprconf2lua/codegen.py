@@ -18,7 +18,7 @@ KNOWN_SECTIONS = {
     "input_capture", "input-capture",
 }
 
-MULTI_VALUE_EFFECT_KEYS = {"move", "size", "opacity", "alpha"}
+MULTI_VALUE_EFFECT_KEYS = {"move", "size", "alpha"}
 
 
 class Codegen:
@@ -145,6 +145,30 @@ class Codegen:
                 return f'os.getenv("{var_name}")'
             return m.group(0)
         return re.sub(r'\$(\w+)', _repl, val)
+
+    _VAR_REF_RE = re.compile(r'\$(\w+)')
+
+    def build_value_expr(self, val: str) -> str:
+        """Build a Lua string expression for opacity, preserving variables and env refs."""
+        if self._is_valid_quoted_lua_str(val):
+            val = val[1:-1]
+        parts = self._VAR_REF_RE.split(val.strip())
+        if len(parts) == 1:
+            return f'"{self._escape_lua_str(parts[0])}"'
+        segments = []
+        for i, part in enumerate(parts):
+            if i % 2 == 0:
+                if part:
+                    segments.append(f'"{self._escape_lua_str(part)}"')
+            elif part in self.variables:
+                segments.append(part)
+            elif part in os.environ:
+                segments.append(f'os.getenv("{part}")')
+            else:
+                segments.append("local_var_" + part)
+        if len(segments) == 1:
+            return f"tostring({segments[0]})"
+        return " .. ".join(segments)
 
     _ENV_CALL_RE = re.compile(r'(os\.getenv\("[A-Za-z_][A-Za-z0-9_]*"\))')
 
@@ -871,7 +895,10 @@ class Codegen:
         if key in WINDOW_RULE_PARAM_MAP:
             k, needs_val = WINDOW_RULE_PARAM_MAP[key]
             if needs_val and rest_words:
-                if key in MULTI_VALUE_EFFECT_KEYS:
+                if key == "opacity":
+                    val = " ".join(rest_words).strip()
+                    self.emit(f"{k} = {self.build_value_expr(val)},")
+                elif key in MULTI_VALUE_EFFECT_KEYS:
                     lua_parts = ", ".join(self.to_lua_val(w) for w in rest_words)
                     self.emit(f"{k} = {{ {lua_parts} }},")
                 elif len(rest_words) == 1:
@@ -972,7 +999,9 @@ class Codegen:
             key = self._normalize_key(key)
             if not vals or not vals[0].strip():
                 continue
-            if len(vals) == 1 and key not in MULTI_VALUE_EFFECT_KEYS:
+            if key == "opacity":
+                self.emit(f"{key} = {self.build_value_expr(vals[0].strip())},")
+            elif len(vals) == 1 and key not in MULTI_VALUE_EFFECT_KEYS:
                 self.emit(f"{key} = {self.to_lua_val(vals[0].strip())},")
             elif len(vals) == 1:
                 parts = vals[0].split()

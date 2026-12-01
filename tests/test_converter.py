@@ -348,7 +348,73 @@ def test_windowrulev2_block():
     result = convert(src)
     assert result.success
     assert "hl.window_rule" in result.lua
-    assert "opacity = { 0.9, 0.8 }" in result.lua
+    assert 'opacity = "0.9 0.8"' in result.lua
+    assert result.report["flagged"] == 0
+
+
+def test_windowrulev2_single_value_opacity():
+    result = convert('windowrulev2 = opacity 0.8, class:^(kitty)$\n')
+    assert result.success
+    assert "hl.window_rule" in result.lua
+    assert 'opacity = "0.8"' in result.lua
+    assert result.report["flagged"] == 0
+
+
+def test_windowrulev2_block_single_value_opacity():
+    src = '''windowrulev2 {
+  name = opacity-rule
+  opacity = 0.9
+  match:class = (kitty)
+}
+'''
+    result = convert(src)
+    assert result.success
+    assert "hl.window_rule" in result.lua
+    assert 'opacity = "0.9"' in result.lua
+    assert result.report["flagged"] == 0
+
+
+def test_windowrule_block_opacity_variable():
+    src = '''$active = 0.9
+windowrule {
+  name = terminal-opacity
+  match:tag = terminal*
+  opacity = "$active"
+}
+'''
+    result = convert(src)
+    assert result.success
+    assert "hl.window_rule" in result.lua
+    assert "opacity = tostring(active)," in result.lua
+    assert result.report["flagged"] == 0
+
+
+def test_windowrule_block_opacity_env_variable(monkeypatch):
+    monkeypatch.setenv("HYPR_TEST_OPACITY", "0.85")
+    src = '''windowrule {
+  name = env-opacity
+  match:class = kitty
+  opacity = $HYPR_TEST_OPACITY 0.7
+}
+'''
+    result = convert(src)
+    assert result.success
+    assert 'opacity = os.getenv("HYPR_TEST_OPACITY") .. " 0.7",' in result.lua
+    assert result.report["flagged"] == 0
+
+
+def test_windowrule_block_opacity_variable_with_literal():
+    src = '''$active = 0.9
+windowrule {
+  name = terminal-opacity
+  match:tag = terminal*
+  opacity = "$active 0.7"
+}
+'''
+    result = convert(src)
+    assert result.success
+    assert "hl.window_rule" in result.lua
+    assert 'opacity = active .. " 0.7",' in result.lua
     assert result.report["flagged"] == 0
 
 
@@ -578,7 +644,7 @@ def test_match_block_in_windowrulev2():
     result = convert('windowrulev2 {\n  name = v2-match\n  opacity = 0.9 0.8\n  match {\n    class = (kitty)\n  }\n}\n')
     assert result.success
     assert "class = \"(kitty)\"" in result.lua
-    assert "opacity = { 0.9, 0.8 }" in result.lua
+    assert 'opacity = "0.9 0.8"' in result.lua
 
 
 def test_match_block_in_layerrule():
