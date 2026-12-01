@@ -385,7 +385,21 @@ windowrule {
     result = convert(src)
     assert result.success
     assert "hl.window_rule" in result.lua
-    assert "opacity = active," in result.lua
+    assert "opacity = tostring(active)," in result.lua
+    assert result.report["flagged"] == 0
+
+
+def test_windowrule_block_opacity_env_variable(monkeypatch):
+    monkeypatch.setenv("HYPR_TEST_OPACITY", "0.85")
+    src = '''windowrule {
+  name = env-opacity
+  match:class = kitty
+  opacity = $HYPR_TEST_OPACITY 0.7
+}
+'''
+    result = convert(src)
+    assert result.success
+    assert 'opacity = os.getenv("HYPR_TEST_OPACITY") .. " 0.7",' in result.lua
     assert result.report["flagged"] == 0
 
 

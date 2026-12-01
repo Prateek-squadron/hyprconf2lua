@@ -149,6 +149,7 @@ class Codegen:
     _VAR_REF_RE = re.compile(r'\$(\w+)')
 
     def build_value_expr(self, val: str) -> str:
+        """Build a Lua string expression for opacity, preserving variables and env refs."""
         if self._is_valid_quoted_lua_str(val):
             val = val[1:-1]
         parts = self._VAR_REF_RE.split(val.strip())
@@ -161,9 +162,13 @@ class Codegen:
                     segments.append(f'"{self._escape_lua_str(part)}"')
             elif part in self.variables:
                 segments.append(part)
+            elif part in os.environ:
+                segments.append(f'os.getenv("{part}")')
             else:
                 segments.append("local_var_" + part)
-        return " .. ".join(segments) if len(segments) > 1 else segments[0]
+        if len(segments) == 1:
+            return f"tostring({segments[0]})"
+        return " .. ".join(segments)
 
     _ENV_CALL_RE = re.compile(r'(os\.getenv\("[A-Za-z_][A-Za-z0-9_]*"\))')
 
