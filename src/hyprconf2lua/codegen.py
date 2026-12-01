@@ -18,7 +18,7 @@ KNOWN_SECTIONS = {
     "input_capture", "input-capture",
 }
 
-MULTI_VALUE_EFFECT_KEYS = {"move", "size", "opacity", "alpha"}
+MULTI_VALUE_EFFECT_KEYS = {"move", "size", "alpha"}
 
 
 class Codegen:
@@ -871,7 +871,10 @@ class Codegen:
         if key in WINDOW_RULE_PARAM_MAP:
             k, needs_val = WINDOW_RULE_PARAM_MAP[key]
             if needs_val and rest_words:
-                if key in MULTI_VALUE_EFFECT_KEYS:
+                if key == "opacity":
+                    val = self.resolve_val(" ".join(rest_words).strip())
+                    self.emit(f'{k} = "{self._escape_lua_str(val)}",')
+                elif key in MULTI_VALUE_EFFECT_KEYS:
                     lua_parts = ", ".join(self.to_lua_val(w) for w in rest_words)
                     self.emit(f"{k} = {{ {lua_parts} }},")
                 elif len(rest_words) == 1:
@@ -972,7 +975,13 @@ class Codegen:
             key = self._normalize_key(key)
             if not vals or not vals[0].strip():
                 continue
-            if len(vals) == 1 and key not in MULTI_VALUE_EFFECT_KEYS:
+            if key == "opacity":
+                val = vals[0].strip()
+                if self._is_valid_quoted_lua_str(val):
+                    val = val[1:-1]
+                val = self.resolve_val(val)
+                self.emit(f'{key} = "{self._escape_lua_str(val)}",')
+            elif len(vals) == 1 and key not in MULTI_VALUE_EFFECT_KEYS:
                 self.emit(f"{key} = {self.to_lua_val(vals[0].strip())},")
             elif len(vals) == 1:
                 parts = vals[0].split()
