@@ -22,10 +22,17 @@ MULTI_VALUE_EFFECT_KEYS = {"move", "size", "alpha"}
 
 
 class Codegen:
-    def __init__(self):
+    def __init__(
+        self,
+        optimize: bool = False,
+        resolve_sources: bool = False,
+        shared_variables: Optional[Dict[str, str]] = None,
+    ):
         self.lines: List[str] = []
         self.indent_level = 0
-        self.variables: Dict[str, str] = {}
+        self.optimize = optimize
+        self.resolve_sources = resolve_sources
+        self.variables: Dict[str, str] = dict(shared_variables) if shared_variables else {}
         self.has_exec = False
         self.has_animation = False
         self.has_bezier = False
@@ -64,9 +71,18 @@ class Codegen:
         self.emit('---@module \'hl\'')
         self.emit("")
 
-        for stmt in config.body:
-            self.visit(stmt)
+        i = 0
+        body = config.body
+        while i < len(body):
+            if self.optimize and isinstance(body[i], BindDirective):
+                consumed = self._try_emit_bind_loop(body, i)
+                if consumed > 0:
+                    self.emit()
+                    i += consumed
+                    continue
+            self.visit(body[i])
             self.emit()
+            i += 1
 
         self.emit_pending_execs()
         self.finalize_vars()
@@ -546,6 +562,82 @@ class Codegen:
         parts = [self.quote(m) for m in mods]
         all_str = " + ".join(p.strip('"') for p in parts)
         return self.quote(all_str) + ' .. " + " .. ' + (self.quote(key) if key else '""')
+
+    _LOOP_DISPATCHERS = {
+        "workspace": "hl.dsp.focus({ workspace = i })",
+        "movetoworkspace": "hl.dsp.window.move({ workspace = i })",
+        "movetoworkspacesilent": "hl.dsp.window.move({ workspace = i, follow = false })",
+    }
+
+    def _extract_loopable_bind(self, stmt: BindDirective):
+        """Return (mods_tuple, flags, dispatcher, num) if stmt fits a numeric workspace loop."""
+        if stmt.description or not stmt.key.isdigit():
+            return None
+        dispatcher = stmt.dispatcher
+        params = stmt.params
+        if dispatcher in ("exec", "execr") and params:
+            raw_cmd = params[0].strip()
+            if raw_cmd.startswith("hyprctl dispatch "):
+                sub_parts = raw_cmd[len("hyprctl dispatch "):].strip().split(None, 1)
+                if sub_parts:
+                    dispatcher = sub_parts[0]
+                    params = sub_parts[1:] if len(sub_parts) > 1 else []
+        if dispatcher not in self._LOOP_DISPATCHERS:
+            return None
+        if len(params) != 1 or not params[0].strip().isdigit():
+            return None
+        num = int(stmt.key)
+        if int(params[0].strip()) != num:
+            return None
+        return (tuple(stmt.mods), stmt.flags, dispatcher, num)
+
+    def _try_emit_bind_loop(self, body: List[BlockStmt], start_idx: int) -> int:
+        first = self._extract_loopable_bind(body[start_idx])
+        if first is None:
+            return 0
+        mods, flags, dispatcher, start_num = first
+        expected = start_num + 1
+        end_idx = start_idx + 1
+        while end_idx < len(body) and isinstance(body[end_idx], BindDirective):
+            nxt = self._extract_loopable_bind(body[end_idx])
+            if nxt is None:
+                break
+            if (nxt[0], nxt[1], nxt[2]) != (mods, flags, dispatcher) or nxt[3] != expected:
+                break
+            expected += 1
+            end_idx += 1
+
+        count = end_idx - start_idx
+        if count < 3:
+            return 0
+
+        end_num = expected - 1
+        self.translated_count += count
+        self.has_bind = True
+
+        combo_tpl = self.build_combo_expr(list(mods), "__LOOP_I__")
+        if '"__LOOP_I__"' in combo_tpl:
+            combo_loop = combo_tpl.replace('"__LOOP_I__"', "i")
+        else:
+            combo_loop = combo_tpl.replace(' + __LOOP_I__"', ' + " .. i')
+        if combo_loop == "i":
+            combo_loop = "tostring(i)"
+
+        dsp_call = self._LOOP_DISPATCHERS[dispatcher]
+        opt_parts = []
+        if flags:
+            for f in flags:
+                if f in BIND_FLAGS_TO_OPTIONS:
+                    opt_k, opt_v = BIND_FLAGS_TO_OPTIONS[f]
+                    opt_parts.append(f"{opt_k} = {opt_v}")
+        opts = f", {{ {', '.join(opt_parts)} }}" if opt_parts else ""
+
+        self.emit(f"for i = {start_num}, {end_num} do")
+        self.indent()
+        self.emit(f"hl.bind({combo_loop}, {dsp_call}{opts})")
+        self.dedent()
+        self.emit("end")
+        return count
 
     def visit_bind(self, stmt: BindDirective):
         self.translated_count += 1
@@ -1093,10 +1185,10 @@ class Codegen:
         return ".".join(self._sanitize_ident(part) for part in p.split("/") if part)
 
     def visit_source(self, stmt: SourceDirective):
-        self.passthrough_count += 1
         path = stmt.path
 
         if path.endswith("/*.conf"):
+            self.passthrough_count += 1
             self.emit(f'-- source = {path}')
             self.emit(f"-- NOTE: glob sources need manual handling")
             self.emit(f"-- Directory contents must be required individually")
@@ -1104,6 +1196,12 @@ class Codegen:
 
         module = self._source_module_path(path)
         local_name = module.split(".")[-1]
+        if self.resolve_sources:
+            self.translated_count += 1
+            self.emit(f'local {local_name} = require("{module}")')
+            return
+
+        self.passthrough_count += 1
         self.emit(f'-- source = {path} -> requires manual conversion')
         self.emit(f'-- local {local_name} = require("{module}")')
         self.emit(f'-- TODO: convert {path} to .lua and use require()')

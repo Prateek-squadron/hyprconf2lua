@@ -16,7 +16,7 @@
       <span class="logo-icon">⚡</span>
       <div class="brand-text">
         <span class="title">hyprconf2lua</span>
-        <span class="version-tag">v1.9.1</span>
+        <span class="version-tag">v1.10.0</span>
       </div>
     </div>
 
@@ -26,12 +26,16 @@
     </div>
 
     <div class="nav-actions">
+      <label class="btn btn-secondary toggle-pill" title="Collapse repetitive workspace binds into Lua for-loops">
+        <input type="checkbox" id="optimize-toggle" checked>
+        <span>Optimize Loops</span>
+      </label>
       <button type="button" class="btn btn-secondary" id="sample-btn" title="Load sample hyprland.conf">
         <span>📄</span> Load Sample
       </button>
-      <label class="btn btn-secondary" id="upload-label" title="Upload local .conf file">
-        <span>📁</span> Upload
-        <input type="file" id="file-upload" accept=".conf,.txt" hidden>
+      <label class="btn btn-secondary" id="upload-label" title="Upload local .conf or multi-file .zip">
+        <span>📁</span> Upload (.conf / .zip)
+        <input type="file" id="file-upload" accept=".conf,.txt,.zip" hidden>
       </label>
       <button type="button" class="btn btn-secondary" id="clear-btn" title="Clear input">
         <span>🗑️</span> Clear

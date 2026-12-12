@@ -16,6 +16,7 @@
   const valPassthrough = document.getElementById("val-passthrough");
   const valFlagged = document.getElementById("val-flagged");
   const sampleBtn = document.getElementById("sample-btn");
+  const optimizeToggle = document.getElementById("optimize-toggle");
   const fileUpload = document.getElementById("file-upload");
   const clearBtn = document.getElementById("clear-btn");
   const copyBtn = document.getElementById("copy-btn");
@@ -25,6 +26,7 @@
 
   let pyodideInstance = null;
   let convertFn = null;
+  let convertZipFn = null;
   let debounceTimer = null;
 
   const SAMPLE_CONFIG = `# Hyprland 0.56+ showcase configuration
@@ -82,6 +84,7 @@ bindd = $mainMod, F, Toggle floating, togglefloating
 # Dispatcher simplification (exec, hyprctl dispatch -> native hl.dsp)
 bind = $mainMod, 1, exec, hyprctl dispatch workspace 1
 bind = $mainMod, 2, exec, hyprctl dispatch workspace 2
+bind = $mainMod, 3, exec, hyprctl dispatch workspace 3
 
 # Media keys with flags
 bindle = , XF86AudioRaiseVolume, exec, wpctl set-volume 5%+
@@ -135,7 +138,8 @@ bindm = $mainMod, mouse:273, resizewindow 1
     }
 
     try {
-      const rawJson = convertFn(source);
+      const optimize = optimizeToggle ? optimizeToggle.checked : false;
+      const rawJson = convertFn(source, optimize);
       const result = JSON.parse(rawJson);
 
       if (result.success) {
@@ -192,20 +196,43 @@ bindm = $mainMod, mouse:273, resizewindow 1
       pyodideInstance.runPython(`
 import sys
 sys.path.insert(0, '/home/pyodide')
+import base64
+import io
 import json
-from hyprconf2lua.converter import convert
+import zipfile
+from hyprconf2lua.converter import convert, convert_bundle
 
-def convert_bridge(source_code):
-    res = convert(source_code)
+def convert_bridge(source_code, optimize=False):
+    res = convert(source_code, optimize=bool(optimize))
     return json.dumps({
         "success": res.success,
         "lua": res.lua,
         "report": res.report,
         "errors": res.errors,
     })
+
+def convert_zip_bridge(b64_zip, optimize=False):
+    raw_bytes = base64.b64decode(b64_zip)
+    conf_files = {}
+    with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as zf:
+        for info in zf.infolist():
+            if info.is_dir() or not info.filename.endswith(".conf"):
+                continue
+            conf_files[info.filename] = zf.read(info.filename).decode("utf-8", errors="replace")
+    lua_files, agg = convert_bundle(conf_files, optimize=bool(optimize))
+    out_buf = io.BytesIO()
+    with zipfile.ZipFile(out_buf, "w", zipfile.ZIP_DEFLATED) as zout:
+        for fname, content in lua_files.items():
+            zout.writestr(fname, content)
+    return json.dumps({
+        "zip_b64": base64.b64encode(out_buf.getvalue()).decode("ascii"),
+        "files": sorted(lua_files.keys()),
+        "report": agg,
+    })
 `);
 
       convertFn = pyodideInstance.globals.get("convert_bridge");
+      convertZipFn = pyodideInstance.globals.get("convert_zip_bridge");
 
       statusDot.className = "status-dot ready";
       statusText.textContent = "Engine Ready (Pyodide WebAssembly)";
@@ -251,10 +278,67 @@ def convert_bridge(source_code):
     showToast("Sample configuration loaded");
   });
 
-  // File Upload
+  // Optimize Loops Toggle
+  if (optimizeToggle) {
+    optimizeToggle.addEventListener("change", () => {
+      triggerConversion();
+      showToast(optimizeToggle.checked ? "Loop optimization enabled" : "Loop optimization disabled");
+    });
+  }
+
+  // File Upload (.conf or .zip)
   fileUpload.addEventListener("change", (e) => {
     const file = e.target.files && e.target.files[0];
     if (!file) return;
+
+    if (file.name.endsWith(".zip")) {
+      if (!convertZipFn) {
+        showToast("Python engine still loading...");
+        fileUpload.value = "";
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const bytes = new Uint8Array(event.target.result);
+        let binary = "";
+        for (let i = 0; i < bytes.length; i++) {
+          binary += String.fromCharCode(bytes[i]);
+        }
+        const b64 = btoa(binary);
+        const optimize = optimizeToggle ? optimizeToggle.checked : false;
+        const res = JSON.parse(convertZipFn(b64, optimize));
+
+        if (res.report) {
+          valTranslated.textContent = res.report.translated || 0;
+          valPassthrough.textContent = res.report.passthrough || 0;
+          valFlagged.textContent = res.report.flagged || 0;
+        }
+
+        const outBin = atob(res.zip_b64);
+        const outBytes = new Uint8Array(outBin.length);
+        for (let i = 0; i < outBin.length; i++) {
+          outBytes[i] = outBin.charCodeAt(i);
+        }
+        const blob = new Blob([outBytes], { type: "application/zip" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "hyprconf2lua_converted.zip";
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+
+        outputEditor.value =
+          `-- Converted ${res.files.length} file(s) from ${file.name} -> hyprconf2lua_converted.zip\n` +
+          res.files.map((f) => `--   • ${f}`).join("\n");
+        updateGutter(outputEditor, outputGutter);
+        showToast(`Converted ${res.files.length} files to .zip ⬇️`);
+      };
+      reader.readAsArrayBuffer(file);
+      fileUpload.value = "";
+      return;
+    }
 
     const reader = new FileReader();
     reader.onload = (event) => {

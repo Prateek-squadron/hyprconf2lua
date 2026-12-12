@@ -3,10 +3,17 @@ import argparse
 import os
 import sys
 
-from hyprconf2lua.converter import convert
+from hyprconf2lua.converter import convert, collect_shared_variables
 
 
-def convert_file(path: str, check: bool = False, report: bool = False) -> bool:
+def convert_file(
+    path: str,
+    check: bool = False,
+    report: bool = False,
+    optimize: bool = False,
+    resolve_sources: bool = False,
+    shared_variables: dict | None = None,
+) -> bool:
     try:
         with open(path, "r") as f:
             source = f.read()
@@ -17,7 +24,12 @@ def convert_file(path: str, check: bool = False, report: bool = False) -> bool:
         print(f"Error: {e}", file=sys.stderr)
         return False
 
-    result = convert(source)
+    result = convert(
+        source,
+        optimize=optimize,
+        resolve_sources=resolve_sources,
+        shared_variables=shared_variables,
+    )
 
     if result.errors:
         for err in result.errors:
@@ -39,7 +51,19 @@ def convert_file(path: str, check: bool = False, report: bool = False) -> bool:
 
 
 def process_dir(dir_path: str, in_place: bool = False, check: bool = False,
-                report: bool = False) -> int:
+                report: bool = False, optimize: bool = False) -> int:
+    conf_sources = {}
+    for root, dirs, files in os.walk(dir_path):
+        for fname in files:
+            if fname.endswith(".conf"):
+                fpath = os.path.join(root, fname)
+                try:
+                    with open(fpath, "r") as f:
+                        conf_sources[fpath] = f.read()
+                except IOError:
+                    pass
+    shared_vars = collect_shared_variables(conf_sources)
+
     failed = 0
     for root, dirs, files in os.walk(dir_path):
         for fname in files:
@@ -53,7 +77,14 @@ def process_dir(dir_path: str, in_place: bool = False, check: bool = False,
                       file=sys.stderr)
                 continue
 
-            lua_output = convert_file(fpath, check=check, report=report)
+            lua_output = convert_file(
+                fpath,
+                check=check,
+                report=report,
+                optimize=optimize,
+                resolve_sources=True,
+                shared_variables=shared_vars,
+            )
             if lua_output is False:
                 failed += 1
                 if check:
@@ -97,6 +128,8 @@ Examples:
     parser.add_argument("-o", "--out", help="Output file (default: stdout)")
     parser.add_argument("-d", "--dir", help="Walk a directory, writing .lua next to each .conf")
     parser.add_argument("--in-place", action="store_true", help="With --dir, overwrite existing .lua siblings")
+    parser.add_argument("--optimize", action="store_true", help="Collapse repetitive workspace binds into Lua for-loops")
+    parser.add_argument("--resolve-sources", action="store_true", help="Convert source = directives into active require() calls")
     parser.add_argument("--check", action="store_true", help="Exit 3 if any directive is flagged")
     parser.add_argument("--report", action="store_true", help="Print translation stats to stderr")
     parser.add_argument("--version", action="store_true", help="Print version and exit")
@@ -109,7 +142,8 @@ Examples:
         sys.exit(0)
 
     if args.dir:
-        failed = process_dir(args.dir, in_place=args.in_place, check=args.check, report=args.report)
+        failed = process_dir(args.dir, in_place=args.in_place, check=args.check,
+                             report=args.report, optimize=args.optimize)
         if args.check and failed > 0:
             sys.exit(3)
         sys.exit(1 if failed > 0 else 0)
@@ -133,7 +167,7 @@ Examples:
             sys.exit(0)
         source = sys.stdin.read()
 
-    result = convert(source)
+    result = convert(source, optimize=args.optimize, resolve_sources=args.resolve_sources)
 
     for err in result.errors:
         print(f"Error: {err}", file=sys.stderr)

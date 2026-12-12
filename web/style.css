@@ -391,3 +391,14 @@ textarea::placeholder {
     display: none;
   }
 }
+
+.toggle-pill {
+  gap: 0.45rem;
+  cursor: pointer;
+  user-select: none;
+}
+
+.toggle-pill input[type="checkbox"] {
+  accent-color: var(--accent);
+  cursor: pointer;
+}
