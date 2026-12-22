@@ -16,7 +16,7 @@
       <span class="logo-icon">⚡</span>
       <div class="brand-text">
         <span class="title">hyprconf2lua</span>
-        <span class="version-tag">v1.10.0</span>
+        <span class="version-tag">v2.0.0</span>
       </div>
     </div>
 
@@ -26,9 +26,12 @@
     </div>
 
     <div class="nav-actions">
-      <label class="btn btn-secondary toggle-pill" title="Collapse repetitive workspace binds into Lua for-loops">
+      <button type="button" class="btn btn-secondary" id="mode-btn" title="Switch between .conf -> .lua and .lua -> .conf">
+        <span>⇄</span> .conf → .lua
+      </button>
+      <label class="btn btn-secondary toggle-pill" title="Collapse loops, merge hl.config & matching window rules">
         <input type="checkbox" id="optimize-toggle" checked>
-        <span>Optimize Loops</span>
+        <span>Optimize</span>
       </label>
       <button type="button" class="btn btn-secondary" id="sample-btn" title="Load sample hyprland.conf">
         <span>📄</span> Load Sample

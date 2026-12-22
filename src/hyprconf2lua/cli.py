@@ -3,7 +3,7 @@ import argparse
 import os
 import sys
 
-from hyprconf2lua.converter import convert, collect_shared_variables
+from hyprconf2lua.converter import convert, convert_reverse, collect_shared_variables
 
 
 def convert_file(
@@ -128,8 +128,9 @@ Examples:
     parser.add_argument("-o", "--out", help="Output file (default: stdout)")
     parser.add_argument("-d", "--dir", help="Walk a directory, writing .lua next to each .conf")
     parser.add_argument("--in-place", action="store_true", help="With --dir, overwrite existing .lua siblings")
-    parser.add_argument("--optimize", action="store_true", help="Collapse repetitive workspace binds into Lua for-loops")
+    parser.add_argument("--optimize", action="store_true", help="Collapse repetitive workspace binds, merge hl.config blocks and consecutive matching window rules")
     parser.add_argument("--resolve-sources", action="store_true", help="Convert source = directives into active require() calls")
+    parser.add_argument("--reverse", action="store_true", help="Reverse mode: convert Hyprland Lua (.lua) back to legacy hyprlang (.conf)")
     parser.add_argument("--check", action="store_true", help="Exit 3 if any directive is flagged")
     parser.add_argument("--report", action="store_true", help="Print translation stats to stderr")
     parser.add_argument("--version", action="store_true", help="Print version and exit")
@@ -167,7 +168,10 @@ Examples:
             sys.exit(0)
         source = sys.stdin.read()
 
-    result = convert(source, optimize=args.optimize, resolve_sources=args.resolve_sources)
+    if args.reverse:
+        result = convert_reverse(source)
+    else:
+        result = convert(source, optimize=args.optimize, resolve_sources=args.resolve_sources)
 
     for err in result.errors:
         print(f"Error: {err}", file=sys.stderr)

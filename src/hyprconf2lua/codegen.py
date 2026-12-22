@@ -73,9 +73,52 @@ class Codegen:
 
         i = 0
         body = config.body
+        merged_config_sections: Dict[str, List[BlockStmt]] = {}
+        merged_config_insert_idx: Optional[int] = None
+        if self.optimize:
+            mergeable_count = sum(
+                1 for s in body
+                if isinstance(s, Section)
+                and s.name in KNOWN_SECTIONS
+                and s.name not in ("plugin", "device", "monitorv2")
+                and not s.name.startswith("monitorv2:")
+            )
+            if mergeable_count >= 2:
+                for idx, s in enumerate(body):
+                    if (
+                        isinstance(s, Section)
+                        and s.name in KNOWN_SECTIONS
+                        and s.name not in ("plugin", "device", "monitorv2")
+                        and not s.name.startswith("monitorv2:")
+                    ):
+                        if merged_config_insert_idx is None:
+                            merged_config_insert_idx = idx
+                        key = self._normalize_key(s.name)
+                        merged_config_sections.setdefault(key, []).extend(s.body)
+
         while i < len(body):
+            if merged_config_insert_idx is not None:
+                if i == merged_config_insert_idx:
+                    self._emit_merged_config(merged_config_sections)
+                    self.emit()
+                    i += 1
+                    continue
+                if (
+                    isinstance(body[i], Section)
+                    and body[i].name in KNOWN_SECTIONS
+                    and body[i].name not in ("plugin", "device", "monitorv2")
+                    and not body[i].name.startswith("monitorv2:")
+                ):
+                    i += 1
+                    continue
             if self.optimize and isinstance(body[i], BindDirective):
                 consumed = self._try_emit_bind_loop(body, i)
+                if consumed > 0:
+                    self.emit()
+                    i += consumed
+                    continue
+            if self.optimize and isinstance(body[i], WindowRule):
+                consumed = self._try_emit_merged_windowrules(body, i)
                 if consumed > 0:
                     self.emit()
                     i += consumed
@@ -444,6 +487,55 @@ class Codegen:
 
         self.dedent()
         self.emit("},")
+        self.dedent()
+        self.emit("})")
+
+        for node in deferred:
+            self.visit(node)
+
+    def _emit_merged_config(self, sections: Dict[str, List[BlockStmt]]):
+        """Emit multiple KNOWN_SECTIONS blocks merged into a single hl.config({ ... }) table."""
+        deferred: List[BlockStmt] = []
+        self.emit("hl.config({")
+        self.indent()
+        for section_name, directives in sections.items():
+            if not directives:
+                continue
+            self.emit(f"{section_name} = {{")
+            self.indent()
+            merged_subs: Dict[str, List[BlockStmt]] = {}
+            for d in self._group_section_body(directives):
+                if isinstance(d, Comment):
+                    self.emit(f"--{d.text[1:]}")
+                elif isinstance(d, Section):
+                    sub_key = self._normalize_key(d.name)
+                    merged_subs.setdefault(sub_key, []).extend(d.body)
+                elif isinstance(d, Directive):
+                    self._emit_directive(d.key, d.value)
+                elif isinstance(d, (AnimationDirective, BezierDirective, GestureDirective)):
+                    deferred.append(d)
+            for sub_name, sub_body in merged_subs.items():
+                self.emit(f"{sub_name} = {{")
+                self.indent()
+                for sd in sub_body:
+                    if isinstance(sd, Comment):
+                        self.emit(f"--{sd.text[1:]}")
+                    elif isinstance(sd, Directive):
+                        self._emit_directive(sd.key, sd.value)
+                    elif isinstance(sd, Section):
+                        self.passthrough_count += 1
+                        self.emit(f"-- Nested subsection {sd.name}:")
+                        for ssd in sd.body:
+                            if isinstance(ssd, Directive) and ssd.value and ssd.value[0].strip():
+                                k = self._normalize_key(ssd.key)
+                                vv = self.to_lua_val(ssd.value[0]) if ssd.value else "true"
+                                self.emit(f"{k} = {vv},")
+                    elif isinstance(sd, (AnimationDirective, BezierDirective, GestureDirective)):
+                        deferred.append(sd)
+                self.dedent()
+                self.emit("},")
+            self.dedent()
+            self.emit("},")
         self.dedent()
         self.emit("})")
 
@@ -1002,8 +1094,7 @@ class Codegen:
             return True
         return False
 
-    def visit_windowrule(self, stmt: WindowRule):
-        self.translated_count += 1
+    def _parse_windowrule_parts(self, stmt: WindowRule):
         rule = stmt.rule
         match_params = stmt.match_params
 
@@ -1044,6 +1135,56 @@ class Codegen:
             if not match and not stmt.is_v2:
                 if match_params:
                     match["class"] = self.quote(match_params[0])
+
+        return match, props
+
+    def _try_emit_merged_windowrules(self, body: List[BlockStmt], start_idx: int) -> int:
+        first_match, first_props = self._parse_windowrule_parts(body[start_idx])
+        if not first_match:
+            return 0
+        match_key = tuple(sorted(first_match.items()))
+        merged_props = list(first_props)
+        end_idx = start_idx + 1
+        while end_idx < len(body) and isinstance(body[end_idx], WindowRule):
+            nxt_match, nxt_props = self._parse_windowrule_parts(body[end_idx])
+            if tuple(sorted(nxt_match.items())) != match_key:
+                break
+            merged_props.extend(nxt_props)
+            end_idx += 1
+
+        count = end_idx - start_idx
+        if count < 2:
+            return 0
+
+        self.translated_count += count
+        name_source = merged_props[0] if merged_props else "merged"
+        name_str = re.sub(r'[^a-zA-Z0-9_-]', '_', name_source[:20].lower())
+        name_str = f"{name_str}_{body[start_idx].line}"
+
+        self.emit("hl.window_rule({")
+        self.indent()
+        self.emit(f'name  = "{name_str}",')
+        self.emit("match = {")
+        self.indent()
+        for k, v in first_match.items():
+            self.emit(f"{k} = {v},")
+        self.dedent()
+        self.emit("},")
+        flagged = False
+        for prop in merged_props:
+            if not self._emit_rule_effect(prop):
+                flagged = True
+                self.emit(f'-- TODO: review rule: {self.quote(prop)}')
+        if flagged:
+            self._reclassify_as_flagged()
+        self.dedent()
+        self.emit("})")
+        return count
+
+    def visit_windowrule(self, stmt: WindowRule):
+        self.translated_count += 1
+        match, props = self._parse_windowrule_parts(stmt)
+        rule = stmt.rule
 
         name_source = props[0] if props else rule
         self.emit("hl.window_rule({")

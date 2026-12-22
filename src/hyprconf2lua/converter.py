@@ -111,3 +111,18 @@ def convert_bundle(files: Dict[str, str], optimize: bool = False) -> Tuple[Dict[
             agg["errors"].extend(f"{path}: {e}" for e in res.errors)
 
     return outputs, agg
+
+
+def convert_reverse(source: str) -> ConversionResult:
+    """Convert Hyprland Lua (hl.* API) back into legacy hyprlang (.conf)."""
+    from hyprconf2lua.reverse import convert_lua_to_conf
+    errors: list = []
+    warnings: list = []
+    try:
+        conf, report = convert_lua_to_conf(source)
+    except Exception as e:
+        errors.append(f"Reverse conversion error: {e}")
+        return ConversionResult("", {"translated": 0, "passthrough": 0, "flagged": 0}, errors, warnings)
+    if report["flagged"] > 0:
+        warnings.append(f"{report['flagged']} statement(s) flagged for manual review")
+    return ConversionResult(conf, report, errors, warnings)

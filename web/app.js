@@ -16,6 +16,7 @@
   const valPassthrough = document.getElementById("val-passthrough");
   const valFlagged = document.getElementById("val-flagged");
   const sampleBtn = document.getElementById("sample-btn");
+  const modeBtn = document.getElementById("mode-btn");
   const optimizeToggle = document.getElementById("optimize-toggle");
   const fileUpload = document.getElementById("file-upload");
   const clearBtn = document.getElementById("clear-btn");
@@ -26,7 +27,9 @@
 
   let pyodideInstance = null;
   let convertFn = null;
+  let convertReverseFn = null;
   let convertZipFn = null;
+  let reverseMode = false;
   let debounceTimer = null;
 
   const SAMPLE_CONFIG = `# Hyprland 0.56+ showcase configuration
@@ -139,7 +142,9 @@ bindm = $mainMod, mouse:273, resizewindow 1
 
     try {
       const optimize = optimizeToggle ? optimizeToggle.checked : false;
-      const rawJson = convertFn(source, optimize);
+      const rawJson = reverseMode && convertReverseFn
+        ? convertReverseFn(source)
+        : convertFn(source, optimize);
       const result = JSON.parse(rawJson);
 
       if (result.success) {
@@ -200,10 +205,19 @@ import base64
 import io
 import json
 import zipfile
-from hyprconf2lua.converter import convert, convert_bundle
+from hyprconf2lua.converter import convert, convert_reverse, convert_bundle
 
 def convert_bridge(source_code, optimize=False):
     res = convert(source_code, optimize=bool(optimize))
+    return json.dumps({
+        "success": res.success,
+        "lua": res.lua,
+        "report": res.report,
+        "errors": res.errors,
+    })
+
+def convert_reverse_bridge(source_code):
+    res = convert_reverse(source_code)
     return json.dumps({
         "success": res.success,
         "lua": res.lua,
@@ -232,6 +246,7 @@ def convert_zip_bridge(b64_zip, optimize=False):
 `);
 
       convertFn = pyodideInstance.globals.get("convert_bridge");
+      convertReverseFn = pyodideInstance.globals.get("convert_reverse_bridge");
       convertZipFn = pyodideInstance.globals.get("convert_zip_bridge");
 
       statusDot.className = "status-dot ready";
@@ -277,6 +292,25 @@ def convert_zip_bridge(b64_zip, optimize=False):
     triggerConversion();
     showToast("Sample configuration loaded");
   });
+
+  // Direction Mode Toggle (.conf -> .lua / .lua -> .conf)
+  if (modeBtn) {
+    modeBtn.addEventListener("click", () => {
+      reverseMode = !reverseMode;
+      modeBtn.innerHTML = reverseMode
+        ? "<span>⇄</span> .lua → .conf"
+        : "<span>⇄</span> .conf → .lua";
+      if (optimizeToggle && optimizeToggle.parentElement) {
+        optimizeToggle.parentElement.style.display = reverseMode ? "none" : "";
+      }
+      // Swap editors so user can immediately round-trip!
+      if (outputEditor.value.trim()) {
+        inputEditor.value = outputEditor.value;
+      }
+      triggerConversion();
+      showToast(reverseMode ? "Switched to Reverse Mode (.lua → .conf)" : "Switched to Forward Mode (.conf → .lua)");
+    });
+  }
 
   // Optimize Loops Toggle
   if (optimizeToggle) {
